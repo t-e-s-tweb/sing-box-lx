@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -186,17 +187,31 @@ func (s *StartedService) GetURLViaOutbound(ctx context.Context, request *GetURLV
 	// (cronet-go BidirectionalConn) returns nil from RemoteAddr(), and calling String()
 	// on that nil interface took the whole process down (SPEC 099). Nil address = empty
 	// field, the same state the response already has for a probe that never connected.
-	var remoteAddr string
+	//
+	// The trace context is inherited by every redirect request, so remoteAddr always
+	// holds the address of the latest hop's connection.
+	var (
+		remoteAccess sync.Mutex
+		remoteAddr   string
+	)
 	httpRequest = httpRequest.WithContext(httptrace.WithClientTrace(httpRequest.Context(), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
-			if info.Conn == nil {
-				return
+			var address string
+			if info.Conn != nil {
+				if addr := info.Conn.RemoteAddr(); addr != nil {
+					address = addr.String()
+				}
 			}
-			if addr := info.Conn.RemoteAddr(); addr != nil {
-				remoteAddr = addr.String()
-			}
+			remoteAccess.Lock()
+			remoteAddr = address
+			remoteAccess.Unlock()
 		},
 	}))
+	currentRemoteAddr := func() string {
+		remoteAccess.Lock()
+		defer remoteAccess.Unlock()
+		return remoteAddr
+	}
 
 	transport := &http.Transport{
 		ForceAttemptHTTP2:   true,
@@ -226,8 +241,37 @@ func (s *StartedService) GetURLViaOutbound(ctx context.Context, request *GetURLV
 	}
 	defer transport.CloseIdleConnections()
 
+	// Redirects are followed as before; each hop is recorded (SPEC 058 §2.4) from
+	// the response that caused the next request. Its headers are budgeted later,
+	// after the final response has taken its share.
+	var (
+		redirects  []*GetURLRedirect
+		hopHeaders [][]*HttpHeaderPair
+	)
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return E.New("stopped after 10 redirects")
+			}
+			hop := &GetURLRedirect{
+				Link:       via[len(via)-1].URL.String(),
+				RemoteAddr: currentRemoteAddr(),
+			}
+			var headers []*HttpHeaderPair
+			if response := next.Response; response != nil {
+				hop.HttpStatus = uint32(response.StatusCode)
+				hop.Location = response.Header.Get("Location")
+				headers = responseHeaderPairs(response.Header)
+			}
+			redirects = append(redirects, hop)
+			hopHeaders = append(hopHeaders, headers)
+			return nil
+		},
+	}
+
 	started := time.Now()
-	httpResponse, err := (&http.Client{Transport: transport}).Do(httpRequest)
+	httpResponse, err := client.Do(httpRequest)
 	if err != nil {
 		return &GetURLViaOutboundResponse{Error: err.Error()}, nil
 	}
@@ -245,13 +289,23 @@ func (s *StartedService) GetURLViaOutbound(ctx context.Context, request *GetURLV
 		truncated = true
 	}
 
+	// The final response takes the header budget first; hop headers get the rest.
+	budget := newHeaderBudget()
+	responseHeaders := budget.take(responseHeaderPairs(httpResponse.Header))
+	for i, hop := range redirects {
+		hop.ResponseHeaders = budget.take(hopHeaders[i])
+	}
+
 	return &GetURLViaOutboundResponse{
-		HttpStatus:  uint32(httpResponse.StatusCode),
-		Body:        body,
-		Truncated:   truncated,
-		ContentType: httpResponse.Header.Get("Content-Type"),
-		RemoteAddr:  remoteAddr,
-		ElapsedMs:   uint32(time.Since(started).Milliseconds()),
+		HttpStatus:       uint32(httpResponse.StatusCode),
+		Body:             body,
+		Truncated:        truncated,
+		ContentType:      httpResponse.Header.Get("Content-Type"),
+		RemoteAddr:       currentRemoteAddr(),
+		ElapsedMs:        uint32(time.Since(started).Milliseconds()),
+		ResponseHeaders:  responseHeaders,
+		HeadersTruncated: budget.truncated,
+		Redirects:        redirects,
 	}, nil
 }
 
@@ -279,26 +333,104 @@ func (s *StartedService) GetRules(ctx context.Context, empty *emptypb.Empty) (*R
 		return nil, status.Error(codes.Unavailable, "router is not available for this service")
 	}
 	routeRules := router.Rules()
-	rules := make([]*Rule, 0, len(routeRules))
-	for _, rule := range routeRules {
+	routeHits := ruleHitsOf(router)
+	var upload, download []int64
+	if boxService.trafficManager != nil {
+		upload, download = boxService.trafficManager.RuleTrafficLx(routeRules)
+	}
+	rules := make([]*Rule, 0, len(routeRules)+1)
+	for i, rule := range routeRules {
 		rules = append(rules, &Rule{
-			Type:    rule.Type(),
-			Payload: rule.String(),
-			Action:  rule.Action().String(),
-			IsDNS:   false,
+			Type:       rule.Type(),
+			Payload:    rule.String(),
+			Action:     rule.Action().String(),
+			IsDNS:      false,
+			Index:      int32(i),
+			MatchCount: hitAt(routeHits, i),
+			Upload:     bytesAt(upload, i),
+			Download:   bytesAt(download, i),
 		})
 	}
-	if dnsRouter := service.FromContext[adapter.DNSRouter](boxService.ctx); dnsRouter != nil {
-		for _, rule := range dnsRouter.Rules() {
-			rules = append(rules, &Rule{
-				Type:    rule.Type(),
-				Payload: rule.String(),
-				Action:  rule.Action().String(),
-				IsDNS:   true,
-			})
+	var finalOutbound string
+	if boxService.outboundManager != nil {
+		if outbound := boxService.outboundManager.Default(); outbound != nil {
+			finalOutbound = outbound.Tag()
 		}
 	}
+	rules = append(rules, &Rule{
+		Type:       ruleTypeFinal,
+		Payload:    finalOutbound,
+		Action:     C.RuleActionTypeRoute,
+		IsDNS:      false,
+		Index:      int32(len(routeRules)),
+		MatchCount: hitAt(routeHits, len(routeRules)),
+		Upload:     bytesAt(upload, len(routeRules)),
+		Download:   bytesAt(download, len(routeRules)),
+	})
+	if dnsRouter := service.FromContext[adapter.DNSRouter](boxService.ctx); dnsRouter != nil {
+		dnsHits := ruleHitsOf(dnsRouter)
+		dnsRules := dnsRouter.Rules()
+		for i, rule := range dnsRules {
+			rules = append(rules, &Rule{
+				Type:       rule.Type(),
+				Payload:    rule.String(),
+				Action:     rule.Action().String(),
+				IsDNS:      true,
+				Index:      int32(i),
+				MatchCount: hitAt(dnsHits, i),
+			})
+		}
+		var finalServer string
+		if transportManager := service.FromContext[adapter.DNSTransportManager](boxService.ctx); transportManager != nil {
+			if transport := transportManager.Default(); transport != nil {
+				finalServer = transport.Tag()
+			}
+		}
+		rules = append(rules, &Rule{
+			Type:       ruleTypeFinal,
+			Payload:    finalServer,
+			Action:     C.RuleActionTypeRoute,
+			IsDNS:      true,
+			Index:      int32(len(dnsRules)),
+			MatchCount: hitAt(dnsHits, len(dnsRules)),
+		})
+	}
 	return &RuleList{Rules: rules}, nil
+}
+
+// SPEC 167 — the per-rule match counters live on the concrete route and DNS
+// routers (route/rule_hits_lx.go, dns/rule_hits_lx.go), not on the adapter
+// interfaces, so they are reached by assertion; a router without them (a test
+// double) reads as all zeros. The DNS rule objects are rebuilt on Start but keep
+// the order of dns.rules, so the counter index and the rule index agree.
+type ruleHitsReader interface {
+	RuleHits() []uint64
+}
+
+func ruleHitsOf(router any) []uint64 {
+	if reader, ok := router.(ruleHitsReader); ok {
+		return reader.RuleHits()
+	}
+	return nil
+}
+
+// ruleTypeFinal marks the last entry of each list: the final outbound or DNS
+// server, counted as one more rule after the others (SPEC 167 П7). Rules
+// themselves are of type default or logical.
+const ruleTypeFinal = "final"
+
+func bytesAt(bytes []int64, index int) int64 {
+	if index < len(bytes) {
+		return bytes[index]
+	}
+	return 0
+}
+
+func hitAt(hits []uint64, index int) uint64 {
+	if index < len(hits) {
+		return hits[index]
+	}
+	return 0
 }
 
 // GetGroups returns a pull snapshot of the outbound groups — the same payload
