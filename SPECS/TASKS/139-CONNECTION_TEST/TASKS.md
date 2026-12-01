@@ -121,4 +121,14 @@ release 2 is scoped from its field experience.
 - [x] Released: `v1.14.6-lx.42-rc.1`, `v1.14.6-lx.42`
 - [x] Live: the owner's router through the launcher (`stun.rtc.yandex.net` went direct by the rule, stages shown); L×Box dev.171 on the emulator with rc.1 (the routed path equals the explicit node of the final, a rule moves STUN to direct, the stage tree matches the route, `reject` shows a failed `route`)
 - [ ] `sing-box api stun` stage output against a live daemon
-- [ ] `StartNetworkQualityTest` keeps the upstream meaning of the empty tag — open question
+
+### Stage 15 — network quality test through the router (2026-12-01, §3.6)
+
+- [x] SPEC §3.6, criteria 17–21, HISTORY.md; owner's decisions: an empty tag of `StartNetworkQualityTest` goes through the router, no stages
+- [ ] The owner's approval of the section
+- [ ] Daemon: the lx file (a dialer through the router, every connection a probe, a test slot, the router's refusal reason in the connection error), the stub; one `// lx:` block in `StartNetworkQualityTest`
+- [ ] `http3` with an empty tag — an explicit error
+- [ ] Tests: criteria 17–20 (`-race`)
+- [ ] Measurement on the NanoPi (criterion 21), the figure in the report and the release notes
+- [ ] Release; the version goes to the AI PM
+- [ ] Open: HTTP/3 through the router (a pipe with backpressure instead of dropping)
