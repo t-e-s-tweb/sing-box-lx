@@ -125,10 +125,12 @@ release 2 is scoped from its field experience.
 ### Stage 15 — network quality test through the router (2026-12-01, §3.6)
 
 - [x] SPEC §3.6, criteria 17–21, HISTORY.md; owner's decisions: an empty tag of `StartNetworkQualityTest` goes through the router, no stages
-- [ ] The owner's approval of the section
-- [ ] Daemon: the lx file (a dialer through the router, every connection a probe, a test slot, the router's refusal reason in the connection error), the stub; one `// lx:` block in `StartNetworkQualityTest`
-- [ ] `http3` with an empty tag — an explicit error
-- [ ] Tests: criteria 17–20 (`-race`)
-- [ ] Measurement on the NanoPi (criterion 21), the figure in the report and the release notes
+- [x] The owner's approval of the section (2026-12-01); the limit: one quality test through the router at a time
+- [x] Unfolding of a manual group on the `outboundTag` path (§4, criterion 22), a test
+- [x] Daemon: the lx file (a dialer through the router, every connection a probe, a test slot, the router's refusal reason in the connection error), the stub; one `// lx:` block in `StartNetworkQualityTest`
+- [x] `http3` with an empty tag — an explicit error
+- [x] Tests: criteria 17–20 and 22 (`-race`); HTTP/3 with a tag was not run (the path is upstream)
+- [x] Measurement on the NanoPi (criterion 21): speed within 3.4 %, RPM lower by 21–38 % (the way it is measured), figures in the report and the changelog
 - [ ] Release; the version goes to the AI PM
+- [ ] Open: the speed ceiling of the pipe on a channel faster than 100 Mbps; a comparable RPM through the router
 - [ ] Open: HTTP/3 through the router (a pipe with backpressure instead of dropping)
