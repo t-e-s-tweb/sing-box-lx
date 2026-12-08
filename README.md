@@ -32,7 +32,8 @@ Binaries are on **[GitHub Releases](https://github.com/Leadaxe/sing-box-lx/relea
 |---|---|---|
 | Windows x64 / ARM64 | `windows-amd64.zip`, `windows-arm64.zip` | keep `libcronet.dll` from the archive next to `sing-box.exe` — the `naive` outbound loads it |
 | Windows 7, 32-bit | `windows-386-legacy-windows-7.zip` | without `naive` and `lxd` |
-| macOS, Intel / Apple silicon | `darwin-amd64.tar.gz`, `darwin-arm64.tar.gz` | |
+| macOS 13 and later, Intel / Apple silicon | `darwin-amd64.tar.gz`, `darwin-arm64.tar.gz` | |
+| macOS 10.13–12, Intel | `darwin-amd64-legacy-macos-10.13.tar.gz` | without `naive` |
 | Linux and routers: OpenWrt, Keenetic, AsusWRT Merlin | `linux-amd64`, `linux-arm64`, `linux-armv7`, `linux-mipsle-softfloat`, `linux-386`, `linux-riscv64` | static musl builds, no glibc needed |
 | Big-endian MIPS routers (OpenWrt `mips_24kc`) | `linux-mips-softfloat` | without `naive` |
 | Routers with a small flash overlay | `linux-arm64.upx`, `linux-mipsle-softfloat.upx` | 17 MB on flash instead of 75–90 MB; the binary unpacks into RAM at every start |
@@ -170,7 +171,7 @@ The path shows in `detourList` and `GetChainStatus`, every change to a node in `
 
 ### `urltest` balances across a pool or holds one node until it fails
 
-A group of nodes spreads connections over several servers, keeps a reserve in list order or holds on to one working server, instead of always picking the node with the lowest delay. `mode: balancer` with `balancer{…}` spreads connections over a pool of live nodes and keeps each site on its own node; `mode: failover` uses the first live node of the `outbounds` list, moves down the list when it fails and comes back up when a node above answers again; `tolerance: false` holds the node until it fails and probes only that node; `fastest`, the default, when a connection through a node fails to open, penalises the node and opens the connection through the next one. The former names `least_test` and `round_robin` are accepted with a startup warning.
+A group of nodes spreads connections over several servers, keeps a reserve in list order or holds on to one working server, instead of always picking the node with the lowest delay. `mode: balancer` with `balancer{…}` spreads connections over a pool of live nodes and keeps each site on its own node; `mode: failover` uses the first live node of the `outbounds` list, moves down the list when it fails and comes back up when a node above answers again; `tolerance: false` holds the node until it fails and probes only that node; `fastest`, the default, gives a connection that fails to open one second attempt through another node; when it opens there, the first node gets a penalty, and a node with three penalties ranks below the good ones. The former names `least_test` and `round_robin` are accepted with a startup warning.
 
 A pool server that goes down between checks drops no requests: the connection opens through a neighbouring slot. A node that refuses connections leaves the pool in under a second; a node that accepts and stays silent is skipped by new connections from the 5th second and struck out in 41 s. Its slot is taken at once by a node from the reserve of `max(⌈pool/2⌉, 1)` live nodes the scheduled check keeps. A node is struck out only when it stays silent on its own probe while a control node answers, so a phone falling asleep, a Wi-Fi switch or an ISP outage leave the pool alone; while nobody answers, the pause between checks grows 15 → 30 → 60 → 120 s and does not drain the battery. A site closed to one node opens through another node of the pool, while the rest of the traffic stays on its nodes.
 
@@ -179,7 +180,7 @@ A pool server that goes down between checks drops no requests: the connection op
   "mode": "balancer", "balancer": { "pool": 3 } }   // sticky by ["process","domain"] by default
 ```
 
-Limits: recovery from failed connections works only in `balancer`; UDP failures move no sites; a network change the platform does not report (Windows Modern Standby included) can strike out a live node once, and it comes back by itself. The pool state for a UI (`GetPool`) is in a build with `with_lx_command`. The cost per connection — [measurements](SPECS/TASKS/138-URLTEST_RR_SKIP_DEAD_SLOT/IMPLEMENTATION_REPORT.md).
+Limits: recovery from failed connections works only in `balancer`; UDP failures move no sites; a network change the platform does not report (Windows Modern Standby included) can strike out a live node once, and it comes back by itself. The pool state for a UI (`GetPool`) is in a build with `with_lx_command`. The cost per connection — [measurements](SPECS/TASKS/019-URLTEST/HISTORY.md#task-138-implementation-report).
 
 No build tag · verified on a device with a real multi-node pool · [feature](SPECS/FEATURES/007-URLTEST_BALANCE/FEATURE.md) · [guide](docs-lx/lx-urltest.md#pool-self-heal) ([RU](docs-lx/lx-urltest.ru.md#самовосстановление-пула)) · [`failover`](docs-lx/lx-urltest.md#4-failover--first-live-node-in-list-order) ([RU](docs-lx/lx-urltest.ru.md#4-failover--первый-живой-узел-по-порядку-списка))
 

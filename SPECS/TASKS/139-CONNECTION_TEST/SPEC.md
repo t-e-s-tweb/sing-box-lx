@@ -635,7 +635,7 @@ cause of the failure.
     rule's refusal in `error`, a `FAILED` `route` stage and its id in
     `rootCause`, without waiting for the STUN timeout.
 15. STUN through a urltest group whose UDP node differs from the TCP one
-    ([SPEC 168](../168-URLTEST_MODE_POLICIES/SPEC.md)): the `group` stage
+    ([SPEC 168](../019-URLTEST/HISTORY.md#task-168)): the `group` stage
     names the UDP node.
 16. STUN without `with_lx_command`: an empty tag opens the socket on
     `route.final`, no lx field is set.
@@ -700,7 +700,7 @@ a nil-safe call that costs one `ctx.Value` check without a trace:
 | `dns/client.go` | 5 | 1 line (`dns` stage begin in `beginExchange`), 2 lines (cache age at the cache hits of `beginExchange` and `questionCache`), 2 lines (`fresh`: `DisableCache` in `beginExchange` and `Lookup`) |
 | `common/tls/reality_client.go` | 2 | 1 line after `HandshakeContext` (the file already carries lx edits) |
 | `dns/transport/conn_pool.go` | 1, 2 | 1 field + 15 lines: probe-owned connections are not parked on release (§5.14, criterion 10); `fresh` takes a connection of its own (2 blocks of 3 lines in `acquireShared` / `acquireOrdered`); reuse marks at the pooled and joined paths (3 lines) |
-| `protocol/group/urltest.go` (hotfix) | 1 | `selectedOutbound*` behind `selectedAccess`: a data race exposed by SPEC 136, registered in [HOTFIXES](../../FEATURES/004-HOTFIXES/FEATURE.md); removed by the sync [166](../166-UPSTREAM_SYNC_1_14_4_PLUS_146/SPEC.md) — upstream 37fffa325 made both fields atomic |
+| `protocol/group/urltest.go` (hotfix) | 1 | `selectedOutbound*` behind `selectedAccess`: a data race exposed by SPEC 136, registered in [HOTFIXES](../../FEATURES/004-HOTFIXES/FEATURE.md); removed by the sync [166](../051-UPSTREAM_MERGES/HISTORY.md#sync-166) — upstream 37fffa325 made both fields atomic |
 | `dns/transport/fakeip/store.go` | 2 | 1 line in `Create` (pool-wrap counter; per new address one weak pointer and one map read, no trace needed) |
 | `daemon/started_service.go` | §3.5 | 1 block in `StartSTUNTest`: an empty tag hands the call to the lx handler (a stub without the tag returns "not handled") |
 | `daemon/started_service.go` | §3.6 | 1 block in `StartNetworkQualityTest`: with an empty tag the dialer and the test slot come from the lx file (a stub without the tag returns "not handled"). Proto, libbox, the CLI and `common/networkquality` do not change |

@@ -623,7 +623,7 @@ DNS-сервера, и так далее.
     правила в `error`, стадию `route` `FAILED` и её id в `rootCause`,
     таймаута STUN не ждёт.
 15. STUN через urltest-группу, у которой узел для UDP не совпадает с
-    узлом для TCP ([SPEC 168](../168-URLTEST_MODE_POLICIES/SPEC.md)):
+    узлом для TCP ([SPEC 168](../019-URLTEST/HISTORY.md#task-168)):
     стадия `group` называет UDP-узел.
 16. STUN без `with_lx_command`: пустой тег открывает сокет на
     `route.final`, lx-поля не заполняются.
@@ -686,7 +686,7 @@ handler и stub в `daemon/*_lx.go`, клиент в `experimental/libbox/*_lx.g
 | `dns/client.go` | 5 | 1 строка (begin стадии `dns` в `beginExchange`), 2 строки (возраст записи кэша при попадании в `beginExchange` и `questionCache`), 2 строки (`fresh`: `DisableCache` в `beginExchange` и `Lookup`) |
 | `common/tls/reality_client.go` | 2 | 1 строка после `HandshakeContext` (файл уже несёт lx-правки) |
 | `dns/transport/conn_pool.go` | 1, 2 | 1 поле + 15 строк: соединения, открытые пробой, не паркуются при release (§5.14, критерий 10); `fresh` берёт собственное соединение (2 блока по 3 строки в `acquireShared` / `acquireOrdered`); пометки переиспользования на путях pooled и joined (3 строки) |
-| `protocol/group/urltest.go` (хотфикс) | 1 | `selectedOutbound*` под `selectedAccess`: гонка данных, вскрытая SPEC 136, внесена в [HOTFIXES](../../FEATURES/004-HOTFIXES/FEATURE.md); снято синком [166](../166-UPSTREAM_SYNC_1_14_4_PLUS_146/SPEC.md) — апстрим 37fffa325 сделал оба поля атомиками |
+| `protocol/group/urltest.go` (хотфикс) | 1 | `selectedOutbound*` под `selectedAccess`: гонка данных, вскрытая SPEC 136, внесена в [HOTFIXES](../../FEATURES/004-HOTFIXES/FEATURE.md); снято синком [166](../051-UPSTREAM_MERGES/HISTORY.md#sync-166) — апстрим 37fffa325 сделал оба поля атомиками |
 | `dns/transport/fakeip/store.go` | 2 | 1 строка в `Create` (счётчик оборота пула; на каждый новый адрес — один weak-указатель и одно чтение карты, без трассы) |
 | `daemon/started_service.go` | §3.5 | 1 блок в `StartSTUNTest`: пустой тег передаёт вызов lx-обработчику (заглушка без тега отвечает «не обработано») |
 | `daemon/started_service.go` | §3.6 | 1 блок в `StartNetworkQualityTest`: при пустом теге дозвонщик и слот теста берутся из lx-файла (заглушка без тега отвечает «не обработано»). Proto, libbox, CLI и `common/networkquality` не меняются |

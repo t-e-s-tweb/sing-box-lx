@@ -35,6 +35,9 @@ OBSERVABILITY](../SPECS/FEATURES/006-OBSERVABILITY/FEATURE.md).
   ([lx-energy.ru.md §11](lx-energy.ru.md#11-ленивая-сборка-и-бюджет-не-дают-собирать-устройства-впустую)).
   Состояние `disabled` выставляет `SetEndpointEnabled` (ниже;
   [lx-energy.ru.md §12](lx-energy.ru.md#12-ручной-переключатель-выключает-endpoint-без-правки-конфига)).
+  Tailscale-endpoint отдаёт `up` / `down` / `disabled` и `failed`, если его старт не удался
+  и box работает без него; в его статусе тогда `BackendState` `Failed` и текст ошибки в
+  `Health` ([SPEC 175](../SPECS/TASKS/175-TAILSCALE_STATE_RECOVERY/SPEC.md)).
 - **`GetPool(groupTag)`** — отдаёт текущий пул ротации `balancer` группы `urltest`, слот
   за слотом ([lx-urltest.ru.md](lx-urltest.ru.md)). По каждому слоту ещё отдаёт
   `Quarantined`, `Connections` и `ConfirmedFailures`.
@@ -50,7 +53,7 @@ OBSERVABILITY](../SPECS/FEATURES/006-OBSERVABILITY/FEATURE.md).
 - **`GetEffectiveConfig()`** — отдаёт конфиг после lx-предобработки в той же каноничной форме, что
   `GetRunningConfig`: хопы цепочек (тип `chain-hop`) добавлены, `detour` узлов на позициях цепочек
   переписан, MTU выровнен, `lx.detour` записан развёрнутым
-  ([SPEC 165](../SPECS/TASKS/165-CHAIN_DETOUR_REWRITE/SPEC.md)). Тот же объект с `Content()`.
+  ([SPEC 165](../SPECS/TASKS/073-CHAIN/HISTORY.md#task-165)). Тот же объект с `Content()`.
 - **`GetOutboundConfig(tag)`** — отдаёт один outbound, endpoint, группу или хоп цепочки JSON-объектом
   `{tag, original, effective, changes}`: `original` — как в `GetRunningConfig`, `effective` — как в
   `GetEffectiveConfig`. Каждое изменение — `{field, from, to, by}`: `field` — путь через точку
