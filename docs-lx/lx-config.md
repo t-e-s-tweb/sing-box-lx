@@ -30,6 +30,7 @@
 - [13. The `lx` root block](#13-the-lx-root-block)
 - [14. Tailscale: turning Taildrop off](#14-tailscale-turning-taildrop-off)
 - [15. `impair` outbound — a degraded link for testing](#15-impair-outbound--a-degraded-link-for-testing)
+- [16. Linux: `auto_redirect` and `rp_filter`](#16-linux-auto_redirect-and-rp_filter)
 
 ---
 
@@ -247,7 +248,7 @@ with failure scenarios and limits; [`failover`](lx-urltest.md#4-failover--first-
 [`tolerance: false`](lx-urltest.md#holding-a-node-tolerance-false); how a group checks its nodes —
 [lx-urltest.md §5](lx-urltest.md#5-how-a-group-checks-its-nodes); the
 feature — [URLTEST_BALANCE](../SPECS/FEATURES/007-URLTEST_BALANCE/FEATURE.md); the self-heal rules —
-[SPEC 138](../SPECS/TASKS/019-URLTEST/HISTORY.md#task-138).
+[skipping a dead slot in round-robin](../SPECS/TASKS/019-URLTEST/HISTORY.md#task-138).
 
 ---
 
@@ -354,6 +355,7 @@ choice is set per node.
 | Key | Default | What it sets |
 |-----|---------|--------------|
 | `tls.reality.key_share` | `""` | `""` — as the fingerprint carries; `"classical"` — strip the hybrid (Xray < v26.9.8 only); `"hybrid"` — require the hybrid, an error at once on a fingerprint without it |
+| `tls.reality.client_version` | unset = `26.3.27` | The client version the server checks against its `minClientVer` / `maxClientVer`: three numbers 0–255 separated by dots, for example `"0.0.1"`. Only for a server whose operator set other bounds; a malformed value fails at load |
 
 ```json
 "reality": { "enabled": true, "public_key": "…", "short_id": "0123abcd", "key_share": "classical" }
@@ -614,3 +616,50 @@ commands.
 Every key with its range, sublinks, the schedule, profiles, runtime control, how datagrams and
 streams are degraded, the errors and recipes for `balancer` and `failover` tests — in
 [lx-impair.md](lx-impair.md).
+
+---
+
+## 16. Linux: `auto_redirect` and `rp_filter`
+
+`auto_redirect` on a `tun` inbound adds firewall rules to the routes of `auto_route`: TCP connections of the machine and of its LAN clients are redirected into the core by these rules. It exists only on Linux and only together with `auto_route`; without them the config is rejected at load time with `` `auto_redirect` is only supported on Linux `` or `` `auto_route` is required by `auto_redirect` ``. The rules are nftables by default. With the environment variable `DISABLE_NFTABLES=true` they are iptables, and `iptables` must be in `PATH`; without `ip6tables` IPv6 is left out with an error in the log. A TUN with `netns` works only with nftables.
+
+Once the rules are in place, the core changes kernel settings in `/proc/sys`:
+
+| Setting | When | While running | After a clean stop |
+|---------|------|---------------|--------------------|
+| `net.ipv4.ip_forward` | the TUN has an IPv4 address | `1` | `1` |
+| `net.ipv4.conf.<name>.rp_filter` for `all`, `default`, `lo` and every interface | the TUN has an IPv4 address | `0` | the value from before the start, see below |
+| `net.ipv6.conf.all.forwarding` | the TUN has an IPv6 address | `1` | `1` |
+| `net.ipv6.conf.<name>.accept_ra` that was `1` | the TUN has an IPv6 address and `net.ipv6.conf.all.forwarding` was not `1` yet; set right before forwarding is switched on | `2` | `2` |
+
+`rp_filter` is set to `0` because with the reverse-path check on, the kernel drops the redirected packets of LAN clients on the interface they came in on. A write the kernel refuses goes to the log as a warning `write /proc/sys/…`, and the start goes on. Upstream sing-box writes these values and puts none of them back. On Android the core leaves these settings alone.
+
+The fork puts `rp_filter` back (from `v1.14.7-lx.46`):
+
+- Before writing `0`, the core remembers every `rp_filter` value in `/proc/sys/net/ipv4/conf` that is not `0`.
+- When the last TUN with `auto_redirect` of this process in that network namespace stops, the remembered values are written back.
+- A key that no longer reads `0` at that moment is left as it is: someone changed it while the core was running.
+- Keys of interfaces that are gone are skipped. An interface created while the core was running is not in the list and keeps its `0`: Linux gives a new interface the value of `default`.
+- A failed write-back goes to the log as a warning; up to and including `v1.14.8-lx.52` it was not logged.
+- A reload of `sing-box run` (SIGHUP) closes the old instance before it starts the new one, so the values come back and are set to `0` again.
+
+In builds newer than `v1.14.8-lx.52` every change of `rp_filter` leaves a line in the log of the inbound (`inbound/tun[<tag>]: …`), level `info`:
+
+| When | Line |
+|------|------|
+| start, before `0` is written: the keys that change and what they held | `auto_redirect: setting rp_filter to 0 (was: all=1, default=1, eth0=2)` |
+| start, every key is `0` already, nothing to remember | `auto_redirect: rp_filter is already 0 everywhere, nothing to restore on stop` |
+| clean stop: the values written back | `auto_redirect: rp_filter restored (all=1, default=1, eth0=2)` |
+| stop, someone changed some of the keys while the core was running | the same line ends with `; left alone, changed while running: eth0=1` |
+| stop, every remembered key was changed | `auto_redirect: rp_filter not restored; left alone, changed while running: all=2` |
+| the kernel refuses a write-back (level `warn`) | `auto_redirect: restore rp_filter of eth0 to 2: <error>` |
+
+A second TUN with `auto_redirect` of the same process in the same network namespace logs nothing at its start: the zeros in the keys are the first one's. When there was nothing to remember, the stop logs nothing either.
+
+The values stay `0` when the process is killed with SIGKILL, crashes or is killed for memory. They can also stay `0` when `sing-box run` exits with `sing-box did not close!`: it does so if the stop takes longer than 10 s, and the TUN may not have been closed by then.
+
+Two sing-box processes with `auto_redirect` in one network namespace keep separate lists. The second one finds `0` everywhere, remembers nothing and logs `rp_filter is already 0 everywhere`. The first one to stop puts the values back, so the reverse-path check comes back on while the other one still runs.
+
+After a kill or a crash `sysctl net.ipv4.conf.all.rp_filter` shows `0`. The next start finds only zeros and remembers nothing, so its clean stop does not bring the values back either. The log of that start keeps the line `rp_filter is already 0 everywhere, nothing to restore on stop`: it shows that the values were zero before the start. They return with a reboot or with `sysctl -w net.ipv4.conf.<name>.rp_filter=<value>` for each key, with the value the machine had before.
+
+The fix, its acceptance runs and the conditions for dropping it — [rp_filter restore after auto_redirect](../SPECS/TASKS/173-AUTO_REDIRECT_RP_FILTER_RESTORE/SPEC.md).
