@@ -48,6 +48,7 @@ Repository context:
   - [1.2 Take the whole upstream line, not selected commits](#12-take-the-whole-upstream-line-not-selected-commits)
   - [1.3 The second class of drift: API absent from the fork's base](#13-the-second-class-of-drift-api-absent-from-the-forks-base)
   - [1.4 After closing the drift — a device run is mandatory](#14-after-closing-the-drift--a-device-run-is-mandatory)
+  - [1.5 The third class: a new wire format the AWG classifier drops](#15-the-third-class-a-new-wire-format-the-awg-classifier-drops)
 - [2. Check whether upstream moved ahead (MANDATORY before every release)](#2-check-whether-upstream-moved-ahead-mandatory-before-every-release)
 - [2a. Check dependency versions — not just commits (MANDATORY before every release)](#2a-check-dependency-versions--not-just-commits-mandatory-before-every-release)
 - [2b. Full release build without publishing (dry run)](#2b-full-release-build-without-publishing-dry-run)
@@ -72,9 +73,9 @@ Repository context:
         `setup-go` step across all `lx-*.yml` reads it. NOT `go-version-file: go.mod`: that yields
         the language floor, not the toolchain pin (while it said 1.24.x that was the SPEC 044
         regression — a go1.24 AAR kills quic-go outbounds on vendor Android kernels, and badtls is
-        a stub there). The Win7 job has its own patched toolchain; neither it nor the upstream
-        workflow is touched by this pin. Raise the pin's minor only after running an AAR on a real
-        device)
+        a stub there). The pin is the latest Go release (owner decision 2026-12-12). The macOS
+        10.13 and Win7 legs build with upstream's patched toolchain from its own setup scripts;
+        neither they nor the upstream workflow are touched by this pin)
 [ ] 4a. if the toolchain or any section 2a dependency version changed since the last release — the
         full release build without publishing (`lx-release.yml` dry run) is green (section 2b)
 [ ] 5. gofmt -l over lx-owned files — empty
@@ -206,6 +207,29 @@ Builds and unit tests do not catch this class of bug (proven on rc.5). If a subm
 touched, a live run is required before the tag: the tunnel comes up, DNS resolves, URL-test
 measures, WG/AWG nodes are alive. Repeat the run several times in a row, because races float.
 
+### 1.5 The third class: a new wire format the AWG classifier drops
+
+When upstream `wireguard-go` or `tailscale` changes the size or the type word of WireGuard
+messages, the build and the plain WireGuard tests stay green. Our AmneziaWG classification in
+`device/receive.go` (`DeterminePacketTypeAndPadding`, the `lx:begin awg3` block) knows only the
+sizes it was written for and drops everything else as "unknown type". The peers never get a
+session, while the disco ping still passes, so Tailscale looks healthy.
+
+The case: the 1.15 line brought tailscale v1.106 (capability version 152). It turns on
+post-quantum hybrid handshakes between two peers that both support them: the initiation grows from
+148 to 1348 bytes, the response from 92 to 1196, and a retry sets the high bit of the type word.
+Two nodes on the 1.15 core carried no traffic through the tailnet at all (Taildrop, SSH, exit
+node, subnet router) until `wireguard-go` `cadd7a2` on `lx-1.15` (the `lx:begin hybrid-handshake`
+block, test `device/lx_hybrid_handshake_test.go`).
+
+The `lx` line has the same classifier, but its tailscale (capability version 142) and its
+`wireguard-go` base have no hybrid handshakes, so nothing breaks there today. When `lx` takes an
+upstream line with them (a `wireguard-go` re-graft onto a base with `MessageHybridInitiationSize`,
+or tailscale with capability version ≥ 152), carry `cadd7a2` over together with its test. The
+§1.4 run must then include two Tailscale nodes on the new core talking to each other: hybrid
+handshakes turn on only when both peers support them, so one node against an older peer proves
+nothing.
+
 ## 2. Check whether upstream moved ahead (MANDATORY before every release)
 
 The baseline is `upstream/stable`, and only that. Drift is not measured against
@@ -268,7 +292,7 @@ deliberately. In that case the reason goes into an `lx:` comment next to the pin
 
 | Dependency | Our pin | Compare with |
 |---|---|---|
-| Language: Go toolchain | `go.version` | `go-version:` in `upstream/stable:.github/workflows/build.yml`; `VERSION=` in `.github/setup_go_for_windows7.sh` and `setup_go_for_macos1013.sh` — upstream files that arrive with the merge and must match `go.version` |
+| Language: Go toolchain | `go.version` | `go-version:` in `upstream/stable:.github/workflows/build.yml`; `VERSION=` in `.github/setup_go_for_windows7.sh` and `setup_go_for_macos1013.sh` — upstream files that arrive with the merge; they pin the patched Go of the macOS 10.13 and Win7 legs and may differ from `go.version` (SPEC 049 §2.4) |
 | Language: `go.mod` | `go` / `toolchain` directives | `upstream/stable:go.mod` — identical |
 | Go modules | the `require` blocks in `go.mod` | `upstream/stable:go.mod` — the same set; `replace` onto fork submodules — section 1.1 |
 | Fork submodules | `submodules/{wireguard-go,sing-tun,gvisor,utls}` | section 1.1 |

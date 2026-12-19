@@ -39,7 +39,8 @@
   "sniff_guard": {
     "tls": { "method": "record_fragment" },
     "quic": { "method": "decoy_first_byte" }
-  }
+  },
+  "fast_fail": true
 }
 ```
 
@@ -53,6 +54,7 @@
   - [`lx.detour.strip` — фильтры для узла без сокета ядра](#lxdetourstrip--фильтры-для-узла-без-сокета-ядра)
 - [`lx.sniff_guard` — защита от перенаправления по SNI](#lxsniff_guard--защита-от-перенаправления-по-sni)
   - [Узловые ключи TLS и блок](#узловые-ключи-tls-и-блок)
+- [`lx.fast_fail` — отказ программе, если туннель не довезёт соединение](#lxfast_fail--отказ-программе-если-туннель-не-довезёт-соединение)
 - [Удалённые ключи](#удалённые-ключи)
 
 ---
@@ -60,10 +62,11 @@
 ## `lx.wg` — endpoint'ы WireGuard / AmneziaWG
 
 Подблок `idle` работает только в мобильной сборке (`with_lx_idle_suspend`). Десктопный бинарь
-отказывается стартовать, если в `idle` задано хоть что-то действующее: окно простоя, явный
-`teardown` (включая `"0"`), `lazy_build`, ненулевой `build_max` или `build_overflow: "build"`.
-`sing-box check` роутер не запускает и на десктопе такие ключи принимает. `buffers` и
-`connected_socket` работают в любой сборке.
+его пропускает: если в `idle` задано хоть что-то действующее (окно простоя, явный
+`teardown` (включая `"0"`), `lazy_build`, ненулевой `build_max` или `build_overflow: "build"`),
+ядро стартует, один раз пишет предупреждение и держит все endpoint'ы поднятыми. Поэтому конфиг
+из L×Box, который пишет `idle` по умолчанию, работает на десктопе как есть. До 2026-12-13 такой
+конфиг был ошибкой старта. `buffers` и `connected_socket` работают в любой сборке.
 
 | Ключ | Тип | По умолчанию | Что задаёт |
 |---|---|---|---|
@@ -119,7 +122,7 @@
 
 | Сообщение | Причина |
 |---|---|
-| `lx.wg.idle.* is set but this build lacks idle-suspend support; rebuild with -tags with_lx_idle_suspend (mobile-only feature)` | Действующий ключ `idle` в десктопной сборке |
+| `lx.wg.idle.* is ignored: this build lacks idle-suspend support (mobile-only feature), WireGuard endpoints stay up` (`WARN`, ядро стартует) | Действующий ключ `idle` в десктопной сборке |
 | `lx.wg.idle.suspend_reachable must be >= lx.wg.idle.suspend` | `suspend_reachable` меньше `suspend` |
 | `lx.wg.idle.<ключ> requires lx.wg.idle.suspend` | `suspend_reachable`, `teardown` или `lazy_build` без `suspend` |
 | `lx.wg.idle.<ключ> must be >= 0` | Отрицательная длительность или `build_max` |
@@ -636,6 +639,45 @@ trusttunnel), и узел со своими `fragment` / `record_fragment` пр�
   действуют. Гибридный ClientHello занимает 1,5–1,9 КБ, это два TCP-сегмента. Поможет ли
   разрез в сети, которая теряет такой первый пакет, — свойство той сети. Второй способ —
   `key_share` ([protocols-transports.ru.md §5.2](protocols-transports.ru.md#52-отпечатки-и-гибридный-key-share)).
+
+## `lx.fast_fail` — отказ программе, если туннель не довезёт соединение
+
+`lx.fast_fail` проверяет туннельный выход в раннем проходе правил, по первому пакету потока. Если
+туннель по своим настройкам не может доставить поток, программа получает отказ («соединение
+отклонено») и сама переходит к следующему адресу сайта, например с IPv6 на IPv4. Без ключа такое
+TCP-соединение за строкой `sniff` программа получает принятым и тут же оборванным и к другому
+адресу не переходит. По умолчанию ключа нет, и ядро ведёт себя как апстрим; ключ работает в любой
+сборке.
+
+| Ключ | Тип | По умолчанию | Что задаёт |
+|---|---|---|---|
+| `fast_fail` | `true` \| `false` \| объект | выкл | `true` — обе проверки; объект — только названные `true` |
+| `fast_fail.ip_version` | bool | `false` | отказ, если у туннеля нет адреса версии IP назначения или его MTU меньше 1280 для IPv6 |
+| `fast_fail.allowed_ips` | bool | `false` | отказ, если адрес назначения вне `allowed_ips` пиров туннеля |
+
+Отказывают endpoint'ы `wireguard` (WireGuard, AmneziaWG, WARP через WireGuard) — по конфигу, без
+пробуждения, — клиентский `openvpn` и `openconnect` — по адресам текущей сессии, — а на линии 1.15
+endpoint `masque-client` — по своему `address`, без пробуждения, или без `address` по адресам
+текущей сессии; проверки `allowed_ips` у `masque-client` нет. Остальные выходы не отказывают
+никогда. UDP проверяется без других ключей. TCP за строкой `sniff` проверяется,
+только если на этой строке стоит `tcp_lookahead`:
+
+```jsonc
+"lx": { "fast_fail": true },
+"route": {
+  "rules": [
+    { "action": "sniff", "tcp_lookahead": { "ip_version": [6] } }
+  ]
+}
+```
+
+Это рекомендуемая форма: без имени дальше по правилам идёт только TCP по IPv6, а IPv4
+останавливается на `sniff`, как без ключа. `tcp_lookahead` может только сузить `lx.fast_fail`;
+включённый `tcp_lookahead` без `lx.fast_fail` — ошибка загрузки.
+
+📖 Два прохода правил, формы `tcp_lookahead`, алгоритм по шагам, примеры, тексты ошибок загрузки
+и ограничения — в [lx-connection-path.ru.md](lx-connection-path.ru.md#8-lxfast_fail-отказ-от-туннеля-который-не-довезёт-соединение).
+Задача: [lx.fast_fail](../SPECS/TASKS/187-FAST_FAIL/SPEC.ru.md).
 
 ## Удалённые ключи
 

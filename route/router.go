@@ -93,6 +93,8 @@ type Router struct {
 	dnsHijackSem *semaphore.Weighted
 	// lx:end dns-hijack-async
 	ruleHits []atomic.Uint64 // lx: SPEC 167 — one match counter per route.rules entry
+	// lx: SPEC 187 — the resolved lx.fast_fail, read once
+	fastFailLx option.LXFastFailResolved
 }
 
 func NewRouter(ctx context.Context, logFactory log.Factory, options option.RouteOptions, dnsOptions option.DNSOptions) *Router {
@@ -122,6 +124,8 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.Route
 		dnsHijackSem:         semaphore.NewWeighted(dnsHijackConcurrencyLimit),  // lx: SPEC 046
 	}
 	router.reachDirty.Store(true) // lx: SPEC 020 — first tick computes the reachable set
+	// lx: SPEC 187
+	router.fastFailLx = fastFailFromContextLx(ctx)
 	return router
 }
 
@@ -297,7 +301,7 @@ func (r *Router) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			r.ruleSetUpdater.Start()
 		}
 		// lx: SPEC 020 — start the idle-suspend tick (with_lx_idle_suspend); the
-		// no-tag stub errors here if a key of lx.wg.idle is in effect without the build tag. The
+		// no-tag stub warns here and ignores lx.wg.idle if a key of it is in effect. The
 		// scope stops it; box.Close also stops it earlier (QuiesceForShutdown).
 		scope.Add(func() error {
 			r.stopIdleSuspend()

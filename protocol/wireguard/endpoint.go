@@ -224,6 +224,19 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	// device the pending Close would immediately tear down again. The stage is
 	// bounded work (peer domain resolution is a deferred callback), so a Close
 	// waiting here is waiting microseconds, not on the network.
+	//
+	// lx: SPEC 097 — the Started stage has no work here, so it takes no lock.
+	// The endpoint manager runs the stage under its own lock, and by then a
+	// lazy endpoint may be waiting on the build budget under resumeMu, ranking
+	// victims through the router's walk, which resolves tags in that manager:
+	// locking here deadlocked the start (field: 50 lazy endpoints, build_max 5),
+	// and without the cycle still stalled it for the whole budget wait.
+	if stage == adapter.StartStateStarted {
+		if w.closing.Load() {
+			return os.ErrClosed
+		}
+		return nil
+	}
 	w.resumeMu.Lock()
 	defer w.resumeMu.Unlock()
 	if w.closing.Load() {
@@ -576,7 +589,7 @@ func (w *Endpoint) JudgeFlow(network uint8, source netip.AddrPort, destination n
 			return tun.FlowVerdict{Action: tun.ActionAccept}
 		}
 	}
-	return adapter.JudgeFlow(w.router, w.Tag(), w.Type(), network, source, destination, firstPacket)
+	return adapter.JudgeFlow(w.router, adapter.InboundContext{Inbound: w.Tag(), InboundType: w.Type()}, network, source, destination, firstPacket)
 }
 
 func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {

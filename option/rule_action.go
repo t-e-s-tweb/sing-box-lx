@@ -210,7 +210,7 @@ func (c FallbackDelayCompat) DescribeSchema(builder schema.Builder) (*schema.Nod
 type RouteOptionsActionOptions RawRouteOptionsActionOptions
 
 func (r *RouteOptionsActionOptions) UnmarshalJSON(data []byte) error {
-	err := json.Unmarshal(data, (*RawRouteOptionsActionOptions)(r))
+	err := json.UnmarshalDisallowUnknownFields(data, (*RawRouteOptionsActionOptions)(r))
 	if err != nil {
 		return err
 	}
@@ -249,7 +249,7 @@ type AbstractDNSRouteActionOptions struct {
 type DNSRouteOptionsActionOptions AbstractDNSRouteActionOptions
 
 func (r *DNSRouteOptionsActionOptions) UnmarshalJSON(data []byte) error {
-	err := json.Unmarshal(data, (*AbstractDNSRouteActionOptions)(r))
+	err := json.UnmarshalDisallowUnknownFields(data, (*AbstractDNSRouteActionOptions)(r))
 	if err != nil {
 		return err
 	}
@@ -275,7 +275,7 @@ func (r RejectActionOptions) MarshalJSON() ([]byte, error) {
 }
 
 func (r *RejectActionOptions) UnmarshalJSON(bytes []byte) error {
-	err := json.Unmarshal(bytes, (*_RejectActionOptions)(r))
+	err := json.UnmarshalDisallowUnknownFields(bytes, (*_RejectActionOptions)(r))
 	if err != nil {
 		return err
 	}
@@ -294,8 +294,9 @@ func (r *RejectActionOptions) UnmarshalJSON(bytes []byte) error {
 }
 
 type RouteActionSniff struct {
-	Sniffer badoption.Listable[string] `json:"sniffer,omitempty" enum:"tls,http,quic,dns,stun,bittorrent,dtls,ssh,rdp,ntp"`
-	Timeout badoption.Duration         `json:"timeout,omitempty"`
+	Sniffer      badoption.Listable[string] `json:"sniffer,omitempty" enum:"tls,http,quic,dns,stun,bittorrent,dtls,ssh,rdp,ntp"`
+	Timeout      badoption.Duration         `json:"timeout,omitempty"`
+	TCPLookahead *LXTCPLookahead            `json:"tcp_lookahead,omitempty"` // lx: SPEC 187
 }
 
 type RouteActionResolve struct {

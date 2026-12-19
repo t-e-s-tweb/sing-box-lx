@@ -576,8 +576,11 @@ func (e *Endpoint) Lookup(address netip.Addr) *device.Peer {
 }
 
 func (e *Endpoint) BindUpdate() error {
+	// lx: SPEC 071 — pauseOpAccess stands in for upstream's stateAccess.
+	e.pauseOpAccess.Lock()
+	defer e.pauseOpAccess.Unlock()
 	wgDevice := e.loadDevice() // lx: issue #75 — one snapshot; upstream reads e.device twice
-	if wgDevice == nil {
+	if wgDevice == nil || e.pause != nil && e.pause.IsNetworkPaused() {
 		return nil
 	}
 	return wgDevice.BindUpdate()
