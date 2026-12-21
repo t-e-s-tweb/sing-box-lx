@@ -146,6 +146,14 @@ outbound'ов, где исходящая датаграмма помечаетс
   public key»), нерезолвящееся обрывается. Лечение на релее — `routeOnly: true`; со стороны
   клиента — фича [019-SNIFF_GUARD](../019-SNIFF_GUARD/FEATURE.ru.md) (разрез ClientHello на `h2`, байт-приманка перед Initial на
   `h3`). Разбор сниффера Xray — SPEC 150 §3.1.
+- **WARP забывает TCP-соединение, которое около 55–58 с ничего не может доставить.** Приложение не
+  читает, окно приёма нулевое, на проверки окна ядро отвечает, а WARP забывает соединение без FIN;
+  на первый пакет после паузы приходит RST. Одинаково на `h2` и `h3`, у `masque` и `masque-client`.
+  Медленное чтение и молчащие соединения (100 с) живут, WARP через WireGuard выдержал 90 с. Причина на
+  стороне Cloudflare выведена из захвата 2026-12-20, у них она не описана. Ядро этот предел не обходит
+  ([masque-explained §5.4](../../../docs-lx/masque-explained.ru.md#54-warp-обрывает-загрузку-которая-стоит-около-55-с)).
+- **Сон рвёт открытые соединения.** `masque` закрывает их вместе со стеком; у `masque-client` их
+  сбрасывает WARP после пробуждения: между сеансами он их не хранит (2026-12-20, по 2 из 2).
 - **Внешний QUIC к серверу стартует с `mtu + 51`** (кламп 1200…1452), чтобы
   внутренний пакет размером `mtu` помещался в датаграмму с первого пакета, а не
   после первой пробы PMTUD (SPEC 120 §1.3).
@@ -169,6 +177,8 @@ outbound'ов, где исходящая датаграмма помечаетс
 | [146 — MASQUE_CLOSE_WEDGE_DETOUR_DEADLINE](../../TASKS/146-MASQUE_CLOSE_WEDGE_DETOUR_DEADLINE/SPEC.ru.md) | Дампы 2026-11-01 (#61, #50): `Box.Close` стоял за `Outbound.Close` на `runMu`, который держал h3-dial через detour — quic-go ждал слушателя на conn без рабочего `SetReadDeadline` (vless XUDP над ws). Дедлайн-обёртка на detour-conn; `Close` отменяет connect и не берёт `runMu` | I |
 | [150 — QUIC_DETOUR_OVERSIZE_DATAGRAM](../../TASKS/150-QUIC_DETOUR_OVERSIZE_DATAGRAM/SPEC.ru.md) | Отчёт zomg 2026-11-01: h3 через любой потоковый `detour` умирал через 1–5 с после хендшейка — WARP шлёт PMTUD-зонды 1453–1462 байт сверх объявленных quic-go 1452, сокет ядра их усекает, а vless/XUDP отдают `io.ErrShortBuffer`, фатальный для quic-go. `common/lxdatagram.TruncateReads` даёт detour-conn семантику ядра; тот же шов у апстримных hysteria2/tuic | I |
 | [152 — TUNNEL_SESSION_INTERNAL_UNDERLAY](../../TASKS/152-TUNNEL_SESSION_INTERNAL_UNDERLAY/SPEC.ru.md) | Разбор 2026-11-03: `masque` за селектором без `interrupt_exist_connections` оставался на старом узле после смены выбора — подложка сессии дайлилась в контексте первого пользовательского соединения и считалась внешней. `dialer.NewSessionDialerLx` на дайлере подложки (как апстримный `ContextForMultiplexSession` у mux); тот же шов у trusttunnel и через `lxdatagram.Dialer` у hysteria2/tuic | I |
+| [196 — MASQUE_H3_MTU_LIMIT](../../TASKS/196-MASQUE_H3_MTU_LIMIT/SPEC.ru.md) | Линия 1.15, issue #100: пока туннель `masque-client` по HTTP/3, его MTU не выше 1412 (больше датаграмма QUIC не несёт), со строкой WARN; по HTTP/2 — `mtu` из конфига | N |
+| [197 — MASQUE_PATH_PROBE](../../TASKS/197-MASQUE_PATH_PROBE/SPEC.ru.md) | Линия 1.15, issue #101: проба пути после подъёма туннеля по HTTP/3 — маленький пинг и пинг полного размера по адресам из `lx.masque.path_probe`; тесный путь переводит туннель на HTTP/2 | N |
 
 Полная таблица параметров — `CONFIG.md` в задаче 021; таблица соответствия
 старых и новых ключей — в конфиг-справочнике ([docs-lx/lx-config.ru.md §4](../../../docs-lx/lx-config.ru.md)).

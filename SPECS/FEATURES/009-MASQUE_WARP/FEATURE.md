@@ -146,6 +146,15 @@ app traffic → inner IP stack → IP packets → into the tunnel
   public key"), an unresolvable one is dropped. The cure on the relay is `routeOnly: true`; on the
   client side it is the feature [019-SNIFF_GUARD](../019-SNIFF_GUARD/FEATURE.md) (a ClientHello split on `h2`, a decoy byte before the Initial on
   `h3`). The analysis of the Xray sniffer is SPEC 150 §3.1.
+- **WARP drops a TCP connection that cannot deliver anything for about 55–58 s.** The application
+  reads nothing, the receive window stays at zero, the window probes are answered, and WARP forgets
+  the connection without a FIN; the first packet after the pause gets an RST. The same on `h2` and
+  `h3`, in `masque` and `masque-client`. Slow reading and silent connections (100 s) survive, WARP over
+  WireGuard held 90 s. The cause on Cloudflare's side is inferred from a capture of 2026-12-20, they do
+  not document it. The core does not work around it
+  ([masque-explained §5.4](../../../docs-lx/masque-explained.md#54-warp-drops-a-download-that-stalls-for-about-55-s)).
+- **The sleep breaks open connections.** `masque` closes them with its stack; for `masque-client` WARP
+  resets them after the wake, since it does not keep them across sessions (2026-12-20, 2 of 2 each).
 - **The outer QUIC to the server starts with `mtu + 51`** (clamp 1200…1452), so that
   an inner packet of size `mtu` fits in a datagram from the first packet and not
   after the first PMTUD probe (SPEC 120 §1.3).
@@ -169,6 +178,8 @@ app traffic → inner IP stack → IP packets → into the tunnel
 | [146 — MASQUE_CLOSE_WEDGE_DETOUR_DEADLINE](../../TASKS/146-MASQUE_CLOSE_WEDGE_DETOUR_DEADLINE/SPEC.md) | Dumps of 2026-11-01 (#61, #50): `Box.Close` stood behind `Outbound.Close` on `runMu`, which was held by an h3 dial through a detour — quic-go waited for the listener on a conn without a working `SetReadDeadline` (vless XUDP over ws). A deadline wrapper on the detour conn; `Close` cancels the connect and does not take `runMu` | I |
 | [150 — QUIC_DETOUR_OVERSIZE_DATAGRAM](../../TASKS/150-QUIC_DETOUR_OVERSIZE_DATAGRAM/SPEC.md) | Report by zomg 2026-11-01: h3 through any stream `detour` died 1–5 s after the handshake — WARP sends PMTUD probes of 1453–1462 bytes above the 1452 that quic-go announces, the kernel socket truncates them, while vless/XUDP return `io.ErrShortBuffer`, which is fatal for quic-go. `common/lxdatagram.TruncateReads` gives the detour conn the semantics of the kernel; the same seam for upstream hysteria2/tuic | I |
 | [152 — TUNNEL_SESSION_INTERNAL_UNDERLAY](../../TASKS/152-TUNNEL_SESSION_INTERNAL_UNDERLAY/SPEC.md) | Analysis of 2026-11-03: `masque` behind a selector without `interrupt_exist_connections` stayed on the old node after the selection changed — the session underlay was dialed in the context of the first user connection and was considered external. `dialer.NewSessionDialerLx` on the underlay dialer (like upstream `ContextForMultiplexSession` for mux); the same seam for trusttunnel and, through `lxdatagram.Dialer`, for hysteria2/tuic | I |
+| [196 — MASQUE_H3_MTU_LIMIT](../../TASKS/196-MASQUE_H3_MTU_LIMIT/SPEC.md) | The 1.15 line, issue #100: while the tunnel of `masque-client` is over HTTP/3 its MTU is at most 1412 (a QUIC datagram carries no more), with a WARN line; over HTTP/2 the configured `mtu` | N |
+| [197 — MASQUE_PATH_PROBE](../../TASKS/197-MASQUE_PATH_PROBE/SPEC.md) | The 1.15 line, issue #101: a probe of the path after the tunnel comes up over HTTP/3 — a small ping and a full-size one to the targets of `lx.masque.path_probe`; a tight path moves the tunnel to HTTP/2 | N |
 
 The full table of parameters is `CONFIG.md` in task 021; the correspondence table of
 old and new keys is in the config reference ([docs-lx/lx-config.md §4](../../../docs-lx/lx-config.md)).

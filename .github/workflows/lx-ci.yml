@@ -163,6 +163,9 @@ jobs:
       # route rides along for the SPEC 167 rule-match counters, whose real half
       # is behind with_lx_command (the route step below runs the stub half), and
       # protocol/tun for the auto_redirect queue's mark (SPEC 167 П3а).
+      # log: the line as an object for a platform receiver (SPEC 192), its daemon and
+      # libbox halves run in the same step.
+      # experimental/clashapi: the delay probes in the core context (issue #96).
       - name: go test (SPEC 139 connection test, race)
         run: |
           go test -race -count=1 \
@@ -170,7 +173,7 @@ jobs:
             -tags "${BASE_TAGS},with_xhttp,with_awg,with_lx_command,with_lxd,with_lx_chain" \
             ./common/lxtrace/ ./common/lxdatagram/ ./common/stun/ ./common/dialer/ ./daemon/ ./experimental/libbox/ ./route/ \
             ./dns/ ./dns/transport/ ./dns/transport/fakeip/ ./dns/transport/quic/ ./dns/transport/group/ ./protocol/dns/ ./service/resolved/ ./protocol/group/ ./protocol/chain/ \
-            ./common/trafficcontrol/ ./common/urltest/ ./protocol/tun/ \
+            ./common/trafficcontrol/ ./common/urltest/ ./protocol/tun/ ./log/ ./experimental/clashapi/ \
             ./common/lxhandshake/ ./protocol/socks/ ./transport/v2rayhttpupgrade/ \
             ./protocol/masque/... ./protocol/hysteria2/ ./protocol/tuic/ ./transport/v2rayxhttp/ ./lx-test/conntest/
           go test -count=1 \
@@ -297,6 +300,14 @@ jobs:
       - name: go test (wireguard-go fork, device, race)
         working-directory: submodules/wireguard-go
         run: go test -race -count=1 -v ./device/
+
+      # The sing-quic fork is a module of its own as well. SPEC 193, issue #97:
+      # the hysteria2, tuic and hysteria clients must hand received datagrams to
+      # the session queue in QUIC receive order, and a full queue must drop
+      # without holding up another session. Only the lx tests run.
+      - name: go test (sing-quic fork, SPEC 193 datagram order, race)
+        working-directory: submodules/sing-quic
+        run: go test -race -count=1 -v -run 'TestClientReceive' ./hysteria2/ ./tuic/ ./hysteria/
 
   # SPEC 103 §4.2 p. 9: the Windows service code runs its tests on Windows —
   # the handler, the command line round trip, the file-level half of the
